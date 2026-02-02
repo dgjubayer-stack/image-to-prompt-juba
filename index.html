@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Bulk Image → Prompt Generator</title>
+<style>
+body{background:#0b0f1a;color:white;font-family:Arial;text-align:center;padding:20px}
+.container{max-width:1000px;margin:auto}
+.card{background:#111827;padding:20px;border-radius:15px}
+input,select,button,textarea{padding:10px;border-radius:8px;border:none;margin:5px;width:100%}
+button{background:#2563eb;color:white;font-weight:bold;cursor:pointer}
+button:hover{background:#1d4ed8}
+.drop-zone{border:2px dashed #3b82f6;padding:30px;border-radius:12px;margin:10px;cursor:pointer}
+.preview{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+.preview img{width:80px;border-radius:8px}
+.result-box{display:flex;gap:10px;background:#1f2937;padding:10px;border-radius:10px;margin:10px 0;align-items:flex-start}
+.result-box img{width:100px;border-radius:10px}
+.result-box textarea{flex:1;height:120px}
+.copy-btn{background:#22c55e;width:80px}
+.progress{width:100%;background:#1f2937;border-radius:10px;overflow:hidden;margin:10px 0}
+.bar{height:15px;width:0;background:#22c55e}
+</style>
+</head>
+<body>
+<div class="container">
+<div class="card">
+
+<h2>🖼️ Bulk Image → Prompt Generator</h2>
+
+<input id="apiInput" placeholder="Paste API Key">
+<button onclick="saveKey()">Save API Key</button>
+<p id="keyCount"></p>
+
+<select id="modelSelect">
+<option value="openai/gpt-4o-mini">openai/gpt-4o-mini</option>
+<option value="qwen/qwen2.5-vl-7b-instruct">qwen2.5-vl</option>
+<option value="llava-hf/llava-1.5-7b-hf">llava</option>
+</select>
+
+<textarea id="customPrompt" placeholder="Custom instruction (example: Write a perfect Midjourney style prompt)"></textarea>
+
+<div class="drop-zone" onclick="fileInput.click()" id="dropZone">
+Drag & Drop Images or Click
+<input type="file" id="fileInput" multiple accept="image/*" hidden>
+</div>
+
+<div class="preview" id="preview"></div>
+
+<div class="progress"><div class="bar" id="bar"></div></div>
+<p id="status"></p>
+
+<button onclick="generate()">Generate Prompts</button>
+<button onclick="downloadCSV()">Download CSV</button>
+
+<div id="results"></div>
+
+</div>
+</div>
+
+<script>
+let apiKeys=JSON.parse(localStorage.getItem("apiKeys")||"[]");
+let keyIndex=0;
+let images=[];
+let csvData=[];
+
+document.getElementById("keyCount").innerText="Saved Keys: "+apiKeys.length;
+
+function saveKey(){
+ let key=apiInput.value.trim();
+ if(!key)return alert("Enter API key");
+ apiKeys.push(key);
+ localStorage.setItem("apiKeys",JSON.stringify(apiKeys));
+ keyCount.innerText="Saved Keys: "+apiKeys.length;
+ apiInput.value="";
+}
+
+fileInput.onchange=e=>{images=[...e.target.files];showPreview();}
+dropZone.ondragover=e=>{e.preventDefault();}
+dropZone.ondrop=e=>{
+ e.preventDefault();
+ images=[...e.dataTransfer.files];
+ showPreview();
+}
+
+function showPreview(){
+ preview.innerHTML="";
+ images.forEach(f=>{
+   let img=document.createElement("img");
+   img.src=URL.createObjectURL(f);
+   preview.appendChild(img);
+ })
+}
+
+async function generate(){
+ if(apiKeys.length==0)return alert("Add API key first");
+ results.innerHTML="";
+ csvData=[];
+ bar.style.width="0%";
+ for(let i=0;i<images.length;i++){
+   status.innerText=`Processing ${i+1} / ${images.length}`;
+   bar.style.width=((i+1)/images.length*100)+"%";
+
+   let key=apiKeys[keyIndex];
+   keyIndex=(keyIndex+1)%apiKeys.length;
+
+   let base64=await toBase64(images[i]);
+   let instruction=customPrompt.value || "Describe this image as a perfect AI image generation prompt";
+
+   let res=await fetch("https://openrouter.ai/api/v1/chat/completions",{
+     method:"POST",
+     headers:{
+       "Authorization":"Bearer "+key,
+       "Content-Type":"application/json"
+     },
+     body:JSON.stringify({
+       model:modelSelect.value,
+       messages:[
+         {role:"user",content:[
+           {type:"text",text:instruction},
+           {type:"image_url",image_url:{url:base64}}
+         ]}
+       ]
+     })
+   });
+
+   let data=await res.json();
+   let prompt=data.choices[0].message.content;
+   addResult(prompt,images[i]);
+   csvData.push([images[i].name,prompt]);
+ }
+ status.innerText="Done!";
+}
+
+function addResult(text,file){
+ let box=document.createElement("div");
+ box.className="result-box";
+ let img=document.createElement("img");
+ img.src=URL.createObjectURL(file);
+ let ta=document.createElement("textarea");
+ ta.value=text;
+ let btn=document.createElement("button");
+ btn.innerText="Copy";
+ btn.className="copy-btn";
+ btn.onclick=()=>{ta.select();document.execCommand("copy");btn.innerText="Copied"};
+ box.appendChild(img);
+ box.appendChild(ta);
+ box.appendChild(btn);
+ results.appendChild(box);
+}
+
+function downloadCSV(){
+ let csv="Image,Prompt\n";
+ csvData.forEach(r=>{
+   csv+=`"${r[0]}","${r[1].replace(/"/g,'""')}"\n`;
+ });
+ let blob=new Blob([csv],{type:"text/csv"});
+ let a=document.createElement("a");
+ a.href=URL.createObjectURL(blob);
+ a.download="prompts.csv";
+ a.click();
+}
+
+function toBase64(file){
+ return new Promise(r=>{
+   let fr=new FileReader();
+   fr.onload=()=>r(fr.result);
+   fr.readAsDataURL(file);
+ })
+}
+</script>
+</body>
+</html>
